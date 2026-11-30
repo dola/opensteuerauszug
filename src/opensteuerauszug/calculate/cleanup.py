@@ -108,6 +108,42 @@ class CleanupCalculator:
         logger.warning("  Security %s: %s", pos_id, message)
         raise ValueError(message)
 
+    def _warn_unmapped_symbol(
+        self, statement: TaxStatement, security: Security, pos_id: str
+    ) -> None:
+        """Raise a critical warning for a symbol without ISIN or valor number.
+
+        An option that is no longer held at the end of the period is exempt: it
+        has no tax value and options pay no income, so a missing identifier
+        changes no figure.  Options carry no ISIN as a rule, so warning about
+        every expired contract only buries the warnings that matter.  This
+        mirrors the zero-balance exemption for missing Kursliste entries in
+        ``KurslisteTaxValueCalculator``.
+        """
+        closing_quantity = security.taxValue.quantity if security.taxValue else Decimal("0")
+        if security.securityCategory == "OPTION" and not closing_quantity:
+            logger.debug(
+                "  Security %s: Suppressing unmapped-symbol warning for option with zero "
+                "closing balance.",
+                pos_id,
+            )
+            return
+
+        warning_msg = (
+            f"Symbol '{security.symbol}' could not be mapped "
+            "to an ISIN or Valor number. Add it to the "
+            "security_identifiers.csv file to fix this."
+        )
+        logger.warning("  Security %s: %s", pos_id, warning_msg)
+        statement.critical_warnings.append(
+            CriticalWarning(
+                category=CriticalWarningCategory.UNMAPPED_SYMBOL,
+                message=warning_msg,
+                source="CleanupCalculator",
+                identifier=security.symbol,
+            )
+        )
+
     def _generate_tax_statement_id(self, statement: TaxStatement) -> str:
         """
         Generates a new ID for the tax statement based on its content.
@@ -623,27 +659,14 @@ class CleanupCalculator:
                                     # Update pos_id for subsequent operations in this loop, if needed
                                     pos_id = f"{depot_id}/{security_display_id}"
 
-                        # After enrichment attempt, warn about symbols that still
-                        # lack an ISIN and valor number.  This typically means the
-                        # symbol could not be mapped via the identifiers CSV.
-                        if security.symbol and (
+                        # After enrichment attempt, note symbols that still lack an
+                        # ISIN and valor number.  This typically means the symbol
+                        # could not be mapped via the identifiers CSV.  The warning
+                        # itself is decided below, once the closing balance is known.
+                        unmapped_symbol = bool(security.symbol) and (
                             not security.isin
                             and (not security.valorNumber or security.valorNumber == 0)
-                        ):
-                            warning_msg = (
-                                f"Symbol '{security.symbol}' could not be mapped "
-                                "to an ISIN or Valor number. Add it to the "
-                                "security_identifiers.csv file to fix this."
-                            )
-                            logger.warning("  Security %s: %s", pos_id, warning_msg)
-                            statement.critical_warnings.append(
-                                CriticalWarning(
-                                    category=CriticalWarningCategory.UNMAPPED_SYMBOL,
-                                    message=warning_msg,
-                                    source="CleanupCalculator",
-                                    identifier=security.symbol,
-                                )
-                            )
+                        )
 
                         full_stock_history: List[SecurityStock] = []
                         if security.stock:
@@ -722,6 +745,9 @@ class CleanupCalculator:
                                         f"  Security {pos_id}: Stock event filtering skipped (tax period not fully defined)."
                                     )
                             # No log if filtering is disabled globally
+
+                        if unmapped_symbol:
+                            self._warn_unmapped_symbol(statement, security, pos_id)
 
                         # Process Security Payments for the current security
                         if security.payment:

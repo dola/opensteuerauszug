@@ -144,3 +144,80 @@ def test_no_identifier_map_generates_no_unmapped_warning():
     # No identifier_map provided, but the symbol check still runs
     # Since the security has no ISIN and no valor, it should still warn
     assert len(warnings) == 1
+
+
+def _make_option_statement(closing_quantity):
+    """A statement with one option opened and closed during 2024.
+
+    ``closing_quantity`` is the balance on 1 January 2025, which CleanupCalculator
+    turns into the end-of-period tax value.
+    """
+    security = Security(
+        positionId=1,
+        securityName="XYZ 20DEC24 100 C",
+        securityCategory="OPTION",
+        country="US",
+        currency="USD",
+        quotationType="PIECE",
+        symbol="XYZ   241220C00100000",
+        stock=[
+            SecurityStock(
+                referenceDate=date(2024, 1, 1),
+                mutation=False,
+                quantity=Decimal("0"),
+                balanceCurrency="USD",
+                quotationType="PIECE",
+            ),
+            SecurityStock(
+                referenceDate=date(2024, 3, 1),
+                mutation=True,
+                quantity=Decimal("1"),
+                balanceCurrency="USD",
+                quotationType="PIECE",
+            ),
+            SecurityStock(
+                referenceDate=date(2025, 1, 1),
+                mutation=False,
+                quantity=Decimal(closing_quantity),
+                balanceCurrency="USD",
+                quotationType="PIECE",
+            ),
+        ],
+    )
+    statement = _make_statement_with_symbol(symbol="UNUSED")
+    statement.listOfSecurities.depot[0].security = [security]
+    return statement
+
+
+def _unmapped(result):
+    return [
+        w for w in result.critical_warnings if w.category == CriticalWarningCategory.UNMAPPED_SYMBOL
+    ]
+
+
+def test_option_not_held_at_period_end_raises_no_unmapped_symbol_warning():
+    """An expired or closed option has no tax value and no income: nothing to map."""
+    calculator = CleanupCalculator(
+        period_from=date(2024, 1, 1),
+        period_to=date(2024, 12, 31),
+        identifier_map={},
+        importer_name="ibkr",
+    )
+    result = calculator.calculate(_make_option_statement(closing_quantity="0"))
+
+    assert _unmapped(result) == []
+
+
+def test_option_held_at_period_end_still_raises_unmapped_symbol_warning():
+    """A held option keeps the warning: its year-end value is the broker's, not ESTV's."""
+    calculator = CleanupCalculator(
+        period_from=date(2024, 1, 1),
+        period_to=date(2024, 12, 31),
+        identifier_map={},
+        importer_name="ibkr",
+    )
+    result = calculator.calculate(_make_option_statement(closing_quantity="1"))
+
+    warnings = _unmapped(result)
+    assert len(warnings) == 1
+    assert warnings[0].identifier == "XYZ   241220C00100000"
