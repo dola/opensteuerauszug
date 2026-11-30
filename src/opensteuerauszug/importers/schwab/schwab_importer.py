@@ -337,6 +337,13 @@ class SchwabImporter:
             elif ext == ".json":
                 extractor = TransactionExtractor(filename, self.render_language)
                 transactions = extractor.extract_transactions()
+                if transactions is None and extractor.covered is not None:
+                    # An export without transactions still covers its date range: it
+                    # states that the account had no activity then.
+                    depot, (start_date, end_date) = extractor.covered
+                    if depot not in depot_coverage:
+                        depot_coverage[depot] = DateRangeCoverage()
+                    depot_coverage[depot].mark_covered(start_date, end_date)
                 if transactions is not None:
                     newly_covered_segments = defaultdict(list)
                     # TODO this loops partly sill as the coverage is the same for all transactions
@@ -490,6 +497,15 @@ class SchwabImporter:
                     f"Depot {depot}: No statement date in the maximal covered range {max_range} (or the day after) for the tax period.\nSuggestion: Download and import a statement with a statement date within {max_range} or the day after for depot '{depot}'."
                 )
         # --- End coverage check ---
+
+        uncovered = sorted({pos.depot for pos, _, _ in all_positions} - set(max_ranges))
+        if uncovered:
+            raise ValueError(
+                f"Depot(s) {', '.join(uncovered)}: positions but no transactions export.\n"
+                "Suggestion: download the transactions JSON covering the tax period for "
+                "each; an export without any transactions is fine and states that the "
+                "account had no activity."
+            )
 
         # Post-process: aggregate stocks/payments per unique Position
         position_map = defaultdict(

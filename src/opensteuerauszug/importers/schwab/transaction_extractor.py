@@ -72,6 +72,9 @@ class TransactionExtractor:
     def __init__(self, filename: str, render_language: Language = DEFAULT_LANGUAGE):
         self.filename = filename
         self.render_language = render_language
+        # (depot, (start, end)) of the last export read, set even when it holds no
+        # transactions: an empty export still states that nothing happened in its range.
+        self.covered: Optional[Tuple[str, Tuple[date, date]]] = None
 
     def _translate(self, key: str) -> str:
         from opensteuerauszug.render.translations import get_text
@@ -115,6 +118,7 @@ class TransactionExtractor:
         Helper method to process the loaded JSON data and extract transactions.
         Refactored to use _process_single_transaction returning tuple.
         """
+        self.covered = None
         if not data:
             return None
 
@@ -173,6 +177,8 @@ class TransactionExtractor:
         else:
             # print("Warning: Neither 'BrokerageTransactions' nor 'Transactions' key found in JSON data.")
             return None
+
+        self.covered = (depot, date_range)
 
         # Group transactions by symbol (or lack thereof for cash)
         grouped_by_position: dict[Position, dict[str, Any]] = {}
